@@ -1,0 +1,54 @@
+{
+  "primary_dataset": "data/phishing_email.csv",
+  "seed": 42,
+  "raw_rows": 82486,
+  "null_or_empty_dropped": 1,
+  "exact_duplicates_removed": 408,
+  "normalized_duplicates_removed": 0,
+  "total_duplicates_removed": 408,
+  "clean_rows": 82077,
+  "class_balance": {
+    "0": {
+      "count": 39233,
+      "ratio": 0.478
+    },
+    "1": {
+      "count": 42844,
+      "ratio": 0.522
+    }
+  },
+  "splits": {
+    "train": {
+      "rows": 57453,
+      "phishing": 29990,
+      "ham": 27463
+    },
+    "val": {
+      "rows": 12312,
+      "phishing": 6427,
+      "ham": 5885
+    },
+    "test": {
+      "rows": 12312,
+      "phishing": 6427,
+      "ham": 5885
+    }
+  },
+  "url_feature_count": 14,
+  "url_feature_names": [
+    "url_count",
+    "avg_url_len",
+    "max_url_len",
+    "max_subdomain_depth",
+    "has_ip_url",
+    "has_at_symbol",
+    "has_suspicious_tld",
+    "num_digits_in_urls",
+    "num_hyphens_in_urls",
+    "urgency_keyword_count",
+    "subject_len",
+    "body_len",
+    "uppercase_ratio",
+    "exclamation_count"
+  ]
+}
