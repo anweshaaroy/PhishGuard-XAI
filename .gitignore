@@ -11,6 +11,8 @@ models/*.pkl
 models/*.pt
 models/*.safetensors
 models/*.onnx
+models/*.npy
+models/distilbert_best/
 !models/.gitkeep
 data/*.csv
 data/*.parquet
