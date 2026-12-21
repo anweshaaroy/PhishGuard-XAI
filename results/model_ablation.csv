@@ -1,6 +1,6 @@
 Model,Modality,Macro-F1,ROC-AUC,PR-AUC,Recall@1%FPR,Val_Thr@1%FPR,Latency_ms_per_email,Train_sec
-TF-IDF (word+char) + LogisticRegression,Text only,0.9816,0.9983,0.9985,0.9704,0.684,1.408,0.75
-URL/Metadata + LogisticRegression,Tabular only,0.65,0.6685,0.6879,0.0999,0.7671,0.29,0.03
-URL/Metadata + XGBoost,Tabular only,0.7146,0.7802,0.7847,0.1144,0.8242,0.411,0.77
-TF-IDF + URL/Metadata + LogisticRegression,Combined (Text + URL),0.9822,0.9985,0.9986,0.9725,0.6726,1.874,2.37
-TF-IDF + URL/Metadata + XGBoost,Combined (Text + URL),0.9668,0.9955,0.9958,0.8984,0.7611,1.777,29.16
+TF-IDF (word+char) + LogisticRegression,Text only,0.9816,0.9983,0.9985,0.9704,0.684,1.336,0.73
+URL/Metadata + LogisticRegression,Tabular only,0.65,0.6685,0.6879,0.0999,0.7671,0.27,0.03
+URL/Metadata + XGBoost,Tabular only,0.7146,0.7802,0.7847,0.1144,0.8242,0.372,0.7
+TF-IDF + URL/Metadata + LogisticRegression,Combined (Text + URL),0.9822,0.9985,0.9986,0.9725,0.6726,1.723,2.19
+TF-IDF + URL/Metadata + XGBoost,Combined (Text + URL),0.9668,0.9955,0.9958,0.8984,0.7611,1.845,28.63
