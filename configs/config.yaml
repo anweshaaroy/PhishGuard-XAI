@@ -1,0 +1,86 @@
+# PhishGuard-XAI — Centralized Configuration
+
+project:
+  name: "PhishGuard-XAI"
+  seed: 42
+
+data:
+  primary_dataset: "data/phishing_email.csv"
+  ood_datasets:
+    - "data/Nazario.csv"
+    - "data/Nigerian_Fraud.csv"
+  processed_dir: "data/processed"
+  splits:
+    train: 0.70
+    val: 0.15
+    test: 0.15
+  max_text_length: 512
+
+url_features:
+  suspicious_tlds:
+    - ".xyz"
+    - ".top"
+    - ".ru"
+    - ".tk"
+    - ".ml"
+    - ".ga"
+    - ".cf"
+    - ".gq"
+    - ".zip"
+    - ".click"
+    - ".loan"
+  urgency_keywords:
+    - "urgent"
+    - "immediately"
+    - "verify"
+    - "suspended"
+    - "suspend"
+    - "account"
+    - "password"
+    - "security"
+    - "alert"
+    - "confirm"
+    - "update"
+    - "expire"
+    - "expired"
+    - "unauthorized"
+    - "limited"
+    - "click"
+    - "login"
+    - "bank"
+    - "invoice"
+    - "locked"
+
+tfidf:
+  word_ngram_range: [1, 2]
+  char_ngram_range: [3, 5]
+  max_features_word: 50000
+  max_features_char: 50000
+  min_df: 2
+  sublinear_tf: true
+
+distilbert:
+  model_name: "distilbert-base-uncased"
+  max_length: 512
+  batch_size: 16
+  eval_batch_size: 32
+  learning_rate: 2.0e-5
+  weight_decay: 0.01
+  epochs: 3
+  fp16: true
+  output_dir: "models/distilbert"
+
+fusion:
+  meta_learner: "logistic_regression"
+  C: 1.0
+
+experiments:
+  adversarial_num_samples: 200
+  xai_num_samples: 150
+  xai_top_k: [3, 5, 10]
+  calibration_bins: 15
+
+paths:
+  models_dir: "models"
+  results_dir: "results"
+  demo_dir: "demo"
