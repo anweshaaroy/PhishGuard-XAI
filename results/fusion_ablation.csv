@@ -1,0 +1,2 @@
+Model,Modality,Macro-F1,ROC-AUC,PR-AUC,Recall@1%FPR,Val_Thr@1%FPR,Latency_ms_per_email,Train_sec
+TF-IDF+LR (Fallback) + URL Late Fusion,Late Fusion (Text + URL),0.9834,0.9984,0.9986,0.9709,0.7563,1.463,0.008
