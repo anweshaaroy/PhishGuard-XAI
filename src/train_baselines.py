@@ -30,7 +30,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import yaml
-from scipy.sparse import csr_matrix, hstack
+from scipy.sparse import csr_matrix, hstack, vstack
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
@@ -40,6 +40,7 @@ from sklearn.metrics import (
     roc_auc_score,
     roc_curve,
 )
+from sklearn.model_selection import StratifiedShuffleSplit
 from sklearn.pipeline import FeatureUnion
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier
@@ -56,37 +57,112 @@ def load_config(config_path: str | Path) -> dict:
         return yaml.safe_load(f)
 
 
-def load_processed_splits(processed_dir: Path) -> dict[str, tuple[pd.DataFrame, np.ndarray, np.ndarray]]:
-    """Load train/val/test CSVs and cached URL feature `.npz` matrices."""
-    splits: dict[str, tuple[pd.DataFrame, np.ndarray, np.ndarray]] = {}
-    for name in ("train", "val", "test"):
-        df = pd.read_csv(processed_dir / f"{name}.csv")
-        df["text_combined"] = df["text_combined"].fillna("").astype(str)
-        npz = np.load(processed_dir / f"{name}_url_features.npz", allow_pickle=False)
-        X_url = npz["X"].astype(np.float32)
-        y = npz["y"].astype(np.int64)
-        splits[name] = (df, X_url, y)
-    return splits
+def load_split_texts(processed_dir: Path, split_name: str, max_chars: int = 1500) -> list[str]:
+    """Stream `text_combined` in chunks for a single split, truncated to `max_chars`."""
+    texts: list[str] = []
+    for chunk in pd.read_csv(
+        processed_dir / f"{split_name}.csv",
+        usecols=["text_combined"],
+        chunksize=5000,
+    ):
+        texts.extend(
+            chunk["text_combined"].fillna("").astype(str).str.slice(0, max_chars).tolist()
+        )
+    gc.collect()
+    return texts
 
 
-def build_tfidf_vectorizer(tfidf_cfg: dict) -> FeatureUnion:
-    """Build combined word + character n-gram TF-IDF vectorizer (memory-bounded)."""
+def load_url_split(processed_dir: Path, split_name: str) -> tuple[np.ndarray, np.ndarray]:
+    """Load cached URL feature matrix and labels for a single split."""
+    npz = np.load(processed_dir / f"{split_name}_url_features.npz", allow_pickle=False)
+    return npz["X"].astype(np.float32), npz["y"].astype(np.int64)
+
+
+def _transform_in_chunks(
+    vec: TfidfVectorizer,
+    texts: list[str],
+    chunk_size: int = 2500,
+) -> csr_matrix:
+    """Transform texts in bounded chunks to keep peak RAM low."""
+    chunks = [
+        vec.transform(texts[i : i + chunk_size])
+        for i in range(0, len(texts), chunk_size)
+    ]
+    return vstack(chunks, format="csr")
+
+
+def fit_and_transform_tfidf(
+    processed_dir: Path,
+    y_train: np.ndarray,
+    tfidf_cfg: dict,
+    seed: int,
+    max_tfidf_chars: int = 1500,
+) -> tuple[FeatureUnion, csr_matrix, csr_matrix, csr_matrix, list[str]]:
+    """
+    Fit word and char_wb TF-IDF vectorizers sequentially, loading one split at a time
+    to keep peak RAM minimal on memory-constrained laptops.
+    """
+    train_texts = load_split_texts(processed_dir, "train", max_chars=max_tfidf_chars)
+
+    vocab_n = min(10000, len(train_texts))
+    if vocab_n < len(train_texts):
+        sss = StratifiedShuffleSplit(n_splits=1, train_size=vocab_n, random_state=seed)
+        sub_idx, _ = next(sss.split(np.zeros(len(y_train)), y_train))
+        vocab_texts = [train_texts[i] for i in sub_idx]
+    else:
+        vocab_texts = train_texts
+
     word_vec = TfidfVectorizer(
         ngram_range=tuple(tfidf_cfg.get("word_ngram_range", [1, 2])),
-        max_features=min(int(tfidf_cfg.get("max_features_word", 50000)), 30000),
+        max_features=min(int(tfidf_cfg.get("max_features_word", 50000)), 15000),
         min_df=max(int(tfidf_cfg.get("min_df", 2)), 3),
         sublinear_tf=bool(tfidf_cfg.get("sublinear_tf", True)),
         dtype=np.float32,
     )
+    word_vec.fit(vocab_texts)
+
     char_vec = TfidfVectorizer(
         analyzer="char_wb",
-        ngram_range=(3, 4),
-        max_features=min(int(tfidf_cfg.get("max_features_char", 50000)), 25000),
-        min_df=5,
+        ngram_range=(4, 5),
+        max_features=min(int(tfidf_cfg.get("max_features_char", 50000)), 3000),
+        min_df=20,
+        max_df=0.4,
         sublinear_tf=bool(tfidf_cfg.get("sublinear_tf", True)),
         dtype=np.float32,
     )
-    return FeatureUnion([("word", word_vec), ("char", char_vec)])
+    char_vec.fit(vocab_texts[: min(8000, len(vocab_texts))])
+    del vocab_texts
+    gc.collect()
+
+    X_w_tr = _transform_in_chunks(word_vec, train_texts)
+    X_c_tr = _transform_in_chunks(char_vec, train_texts)
+    del train_texts
+    gc.collect()
+    X_tfidf_train = hstack([X_w_tr, X_c_tr], format="csr")
+    del X_w_tr, X_c_tr
+    gc.collect()
+
+    val_texts = load_split_texts(processed_dir, "val", max_chars=max_tfidf_chars)
+    X_w_va = _transform_in_chunks(word_vec, val_texts)
+    X_c_va = _transform_in_chunks(char_vec, val_texts)
+    del val_texts
+    gc.collect()
+    X_tfidf_val = hstack([X_w_va, X_c_va], format="csr")
+    del X_w_va, X_c_va
+    gc.collect()
+
+    test_texts = load_split_texts(processed_dir, "test", max_chars=max_tfidf_chars)
+    latency_texts = test_texts[:200]
+    X_w_te = _transform_in_chunks(word_vec, test_texts)
+    X_c_te = _transform_in_chunks(char_vec, test_texts)
+    del test_texts
+    gc.collect()
+    X_tfidf_test = hstack([X_w_te, X_c_te], format="csr")
+    del X_w_te, X_c_te
+    gc.collect()
+
+    tfidf_union = FeatureUnion([("word", word_vec), ("char", char_vec)])
+    return tfidf_union, X_tfidf_train, X_tfidf_val, X_tfidf_test, latency_texts
 
 
 def threshold_at_target_fpr(
@@ -130,7 +206,6 @@ def benchmark_single_email_latency(
 ) -> float:
     """Measure end-to-end single-email CPU inference latency in ms/email."""
     subset = test_df.iloc[: min(n_samples, len(test_df))]
-    # Warmup
     for i in range(min(5, len(subset))):
         predict_one_fn(subset.iloc[i])
 
@@ -205,43 +280,27 @@ def run_baselines(config_path: Path) -> pd.DataFrame:
     models_dir.mkdir(parents=True, exist_ok=True)
     results_dir.mkdir(parents=True, exist_ok=True)
 
-    print("Loading processed splits and URL feature matrices...")
-    splits = load_processed_splits(processed_dir)
-    train_df, X_url_train, y_train = splits["train"]
-    val_df, X_url_val, y_val = splits["val"]
-    test_df, X_url_test, y_test = splits["test"]
+    print("Loading URL feature matrices...")
+    X_url_train, y_train = load_url_split(processed_dir, "train")
+    X_url_val, y_val = load_url_split(processed_dir, "val")
+    X_url_test, y_test = load_url_split(processed_dir, "test")
 
-    # Bound per-email text length for TF-IDF to prevent outlier emails from spiking RAM
-    max_tfidf_chars = 4000
-    train_texts = train_df["text_combined"].str.slice(0, max_tfidf_chars).tolist()
-    val_texts = val_df["text_combined"].str.slice(0, max_tfidf_chars).tolist()
-    test_texts = test_df["text_combined"].str.slice(0, max_tfidf_chars).tolist()
-    latency_df = test_df.iloc[:200][["text_combined"]].copy()
-
-    # Free full DataFrames before sparse matrix allocation
-    del splits, train_df, val_df, test_df
-    gc.collect()
-
+    max_tfidf_chars = 1000
     print("Fitting TF-IDF (word + char_wb) vectorizer...")
-    tfidf = build_tfidf_vectorizer(cfg.get("tfidf", {}))
-    X_tfidf_train = tfidf.fit_transform(train_texts)
-    del train_texts
-    gc.collect()
-    X_tfidf_val = tfidf.transform(val_texts)
-    del val_texts
-    X_tfidf_test = tfidf.transform(test_texts)
-    del test_texts
-    gc.collect()
+    tfidf, X_tfidf_train, X_tfidf_val, X_tfidf_test, latency_texts = fit_and_transform_tfidf(
+        processed_dir=processed_dir,
+        y_train=y_train,
+        tfidf_cfg=cfg.get("tfidf", {}),
+        seed=seed,
+        max_tfidf_chars=max_tfidf_chars,
+    )
+    latency_df = pd.DataFrame({"text_combined": latency_texts})
 
     print("Fitting URL/Metadata StandardScaler...")
     scaler = StandardScaler()
     X_url_train_s = scaler.fit_transform(X_url_train).astype(np.float32)
     X_url_val_s = scaler.transform(X_url_val).astype(np.float32)
     X_url_test_s = scaler.transform(X_url_test).astype(np.float32)
-
-    X_comb_train = hstack([X_tfidf_train, csr_matrix(X_url_train_s)], format="csr")
-    X_comb_val = hstack([X_tfidf_val, csr_matrix(X_url_val_s)], format="csr")
-    X_comb_test = hstack([X_tfidf_test, csr_matrix(X_url_test_s)], format="csr")
 
     joblib.dump(tfidf, models_dir / "tfidf_vectorizer.pkl")
     joblib.dump(scaler, models_dir / "url_scaler.pkl")
@@ -254,96 +313,40 @@ def run_baselines(config_path: Path) -> pd.DataFrame:
 
     def make_lr() -> LogisticRegression:
         return LogisticRegression(
-            C=1.0,
-            solver="liblinear",
+            solver="lbfgs",
             max_iter=1000,
             random_state=seed,
         )
 
     def make_xgb() -> XGBClassifier:
         return XGBClassifier(
-            n_estimators=200,
-            max_depth=6,
+            n_estimators=150,
+            max_depth=5,
             learning_rate=0.1,
             subsample=0.8,
             colsample_bytree=0.8,
             tree_method="hist",
+            max_bin=16,
             eval_metric="logloss",
-            n_jobs=-1,
+            n_jobs=1,
             random_state=seed,
         )
-
-    configs = [
-        {
-            "name": "TF-IDF (word+char) + LogisticRegression",
-            "slug": "baseline_tfidf_lr",
-            "modality": "Text only",
-            "model": make_lr(),
-            "X_train": X_tfidf_train,
-            "X_val": X_tfidf_val,
-            "X_test": X_tfidf_test,
-            "mode": "tfidf",
-        },
-        {
-            "name": "URL/Metadata + LogisticRegression",
-            "slug": "baseline_url_lr",
-            "modality": "Tabular only",
-            "model": make_lr(),
-            "X_train": X_url_train_s,
-            "X_val": X_url_val_s,
-            "X_test": X_url_test_s,
-            "mode": "url",
-        },
-        {
-            "name": "URL/Metadata + XGBoost",
-            "slug": "baseline_url_xgb",
-            "modality": "Tabular only",
-            "model": make_xgb(),
-            "X_train": X_url_train_s,
-            "X_val": X_url_val_s,
-            "X_test": X_url_test_s,
-            "mode": "url",
-        },
-        {
-            "name": "TF-IDF + URL/Metadata + LogisticRegression",
-            "slug": "baseline_tfidf_url_lr",
-            "modality": "Combined (Text + URL)",
-            "model": make_lr(),
-            "X_train": X_comb_train,
-            "X_val": X_comb_val,
-            "X_test": X_comb_test,
-            "mode": "combined",
-        },
-        {
-            "name": "TF-IDF + URL/Metadata + XGBoost",
-            "slug": "baseline_tfidf_url_xgb",
-            "modality": "Combined (Text + URL)",
-            "model": make_xgb(),
-            "X_train": X_comb_train,
-            "X_val": X_comb_val,
-            "X_test": X_comb_test,
-            "mode": "combined",
-        },
-    ]
 
     rows = []
     roc_data = []
 
-    for cfg_item in configs:
-        name = cfg_item["name"]
-        clf = cfg_item["model"]
-        mode = cfg_item["mode"]
+    def _run_one(name: str, slug: str, modality: str, clf, X_tr, X_va, X_te, mode: str) -> None:
         print(f"\nTraining: {name} ...")
         t0 = time.perf_counter()
-        clf.fit(cfg_item["X_train"], y_train)
+        clf.fit(X_tr, y_train)
         train_sec = time.perf_counter() - t0
 
-        val_prob = clf.predict_proba(cfg_item["X_val"])[:, 1]
-        test_prob = clf.predict_proba(cfg_item["X_test"])[:, 1]
+        val_prob = clf.predict_proba(X_va)[:, 1]
+        test_prob = clf.predict_proba(X_te)[:, 1]
         metrics = evaluate_predictions(y_val, val_prob, y_test, test_prob)
 
         def _predict_one(row: pd.Series, _clf=clf, _mode=mode) -> float:
-            txt = [str(row["text_combined"])]
+            txt = [str(row["text_combined"])[:max_tfidf_chars]]
             if _mode == "tfidf":
                 feat = tfidf.transform(txt)
             elif _mode == "url":
@@ -356,14 +359,14 @@ def run_baselines(config_path: Path) -> pd.DataFrame:
             return float(_clf.predict_proba(feat)[0, 1])
 
         latency_ms = benchmark_single_email_latency(_predict_one, latency_df, n_samples=200)
-        joblib.dump(clf, models_dir / f"{cfg_item['slug']}.pkl")
+        joblib.dump(clf, models_dir / f"{slug}.pkl")
 
         fpr, tpr, _ = roc_curve(y_test, test_prob)
         roc_data.append((name, fpr, tpr, metrics["ROC-AUC"]))
 
         row_record = {
             "Model": name,
-            "Modality": cfg_item["modality"],
+            "Modality": modality,
             "Macro-F1": round(metrics["Macro-F1"], 4),
             "ROC-AUC": round(metrics["ROC-AUC"], 4),
             "PR-AUC": round(metrics["PR-AUC"], 4),
@@ -380,6 +383,75 @@ def run_baselines(config_path: Path) -> pd.DataFrame:
             f"Recall@1%FPR={row_record['Recall@1%FPR']:.4f} | "
             f"Latency={row_record['Latency_ms_per_email']:.2f} ms/email"
         )
+
+    # 1. TF-IDF only + LR
+    _run_one(
+        "TF-IDF (word+char) + LogisticRegression",
+        "baseline_tfidf_lr",
+        "Text only",
+        make_lr(),
+        X_tfidf_train,
+        X_tfidf_val,
+        X_tfidf_test,
+        "tfidf",
+    )
+
+    # 2. URL/Metadata only + LR
+    _run_one(
+        "URL/Metadata + LogisticRegression",
+        "baseline_url_lr",
+        "Tabular only",
+        make_lr(),
+        X_url_train_s,
+        X_url_val_s,
+        X_url_test_s,
+        "url",
+    )
+
+    # 3. URL/Metadata only + XGBoost
+    _run_one(
+        "URL/Metadata + XGBoost",
+        "baseline_url_xgb",
+        "Tabular only",
+        make_xgb(),
+        X_url_train_s,
+        X_url_val_s,
+        X_url_test_s,
+        "url",
+    )
+
+    # Build combined matrices and free standalone TF-IDF matrices to save RAM
+    X_comb_train = hstack([X_tfidf_train, csr_matrix(X_url_train_s)], format="csr")
+    del X_tfidf_train, X_url_train_s
+    X_comb_val = hstack([X_tfidf_val, csr_matrix(X_url_val_s)], format="csr")
+    del X_tfidf_val, X_url_val_s
+    X_comb_test = hstack([X_tfidf_test, csr_matrix(X_url_test_s)], format="csr")
+    del X_tfidf_test, X_url_test_s
+    gc.collect()
+
+    # 4. Combined + LR
+    _run_one(
+        "TF-IDF + URL/Metadata + LogisticRegression",
+        "baseline_tfidf_url_lr",
+        "Combined (Text + URL)",
+        make_lr(),
+        X_comb_train,
+        X_comb_val,
+        X_comb_test,
+        "combined",
+    )
+
+    # 5. Combined + XGBoost
+    _run_one(
+        "TF-IDF + URL/Metadata + XGBoost",
+        "baseline_tfidf_url_xgb",
+        "Combined (Text + URL)",
+        make_xgb(),
+        X_comb_train,
+        X_comb_val,
+        X_comb_test,
+        "combined",
+    )
 
     results_df = pd.DataFrame(rows)
     ablation_csv = results_dir / "model_ablation.csv"
