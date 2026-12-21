@@ -15,4 +15,5 @@ models/*.onnx
 data/*.csv
 data/*.parquet
 data/*.zip
+data/processed/
 !data/.gitkeep
