@@ -217,7 +217,10 @@ def run_fusion(config_path: Path, use_temp_scaling: bool = True) -> pd.DataFrame
     fusion_cfg = cfg.get("fusion", {})
     C_val = float(fusion_cfg.get("C", 1.0))
 
-    meta_clf = LogisticRegression(C=C_val, solver="lbfgs", max_iter=1000, random_state=seed)
+    lr_kwargs = {"solver": "lbfgs", "max_iter": 1000, "random_state": seed}
+    if C_val != 1.0:
+        lr_kwargs["C"] = C_val
+    meta_clf = LogisticRegression(**lr_kwargs)
 
     # Out-of-fold predictions on val for unbiased threshold & temperature fitting
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=seed)
