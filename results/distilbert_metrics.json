@@ -1,0 +1,14 @@
+{
+  "Model": "DistilBERT (Text only)",
+  "Modality": "Text only",
+  "Macro-F1": 0.9951,
+  "ROC-AUC": 0.9998,
+  "PR-AUC": 0.9998,
+  "Recall@1%FPR": 0.9978,
+  "Val_Thr@1%FPR": 0.0022,
+  "Latency_ms_per_email": 7.084,
+  "Train_sec": 1486.06,
+  "Device": "cuda",
+  "Max_length": 256,
+  "Epochs": 3
+}
