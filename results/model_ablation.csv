@@ -5,3 +5,5 @@ URL/Metadata + XGBoost,Tabular only,0.7146,0.7802,0.7847,0.1144,0.8242,0.372,0.7
 TF-IDF + URL/Metadata + LogisticRegression,Combined (Text + URL),0.9822,0.9985,0.9986,0.9725,0.6726,1.723,2.19
 TF-IDF + URL/Metadata + XGBoost,Combined (Text + URL),0.9668,0.9955,0.9958,0.8984,0.7611,1.845,28.63
 TF-IDF+LR (Fallback) + URL Late Fusion,Late Fusion (Text + URL),0.9834,0.9984,0.9986,0.9709,0.7563,1.463,0.008
+DistilBERT (Text only),Text only,0.9951,0.9998,0.9998,0.9978,0.0022,7.084,1486.06
+DistilBERT + URL Late Fusion,Late Fusion (Text + URL),0.9952,0.9997,0.9998,0.9977,0.0664,7.147,0.013
