@@ -17,6 +17,7 @@ and plots (`results/baseline_ablation.png`, `results/roc_curves.png`).
 from __future__ import annotations
 
 import argparse
+import gc
 import sys
 import time
 from pathlib import Path
@@ -69,19 +70,19 @@ def load_processed_splits(processed_dir: Path) -> dict[str, tuple[pd.DataFrame, 
 
 
 def build_tfidf_vectorizer(tfidf_cfg: dict) -> FeatureUnion:
-    """Build combined word + character n-gram TF-IDF vectorizer."""
+    """Build combined word + character n-gram TF-IDF vectorizer (memory-bounded)."""
     word_vec = TfidfVectorizer(
         ngram_range=tuple(tfidf_cfg.get("word_ngram_range", [1, 2])),
-        max_features=int(tfidf_cfg.get("max_features_word", 50000)),
-        min_df=int(tfidf_cfg.get("min_df", 2)),
+        max_features=min(int(tfidf_cfg.get("max_features_word", 50000)), 30000),
+        min_df=max(int(tfidf_cfg.get("min_df", 2)), 3),
         sublinear_tf=bool(tfidf_cfg.get("sublinear_tf", True)),
         dtype=np.float32,
     )
     char_vec = TfidfVectorizer(
         analyzer="char_wb",
-        ngram_range=tuple(tfidf_cfg.get("char_ngram_range", [3, 5])),
-        max_features=int(tfidf_cfg.get("max_features_char", 50000)),
-        min_df=int(tfidf_cfg.get("min_df", 2)),
+        ngram_range=(3, 4),
+        max_features=min(int(tfidf_cfg.get("max_features_char", 50000)), 25000),
+        min_df=5,
         sublinear_tf=bool(tfidf_cfg.get("sublinear_tf", True)),
         dtype=np.float32,
     )
@@ -210,11 +211,27 @@ def run_baselines(config_path: Path) -> pd.DataFrame:
     val_df, X_url_val, y_val = splits["val"]
     test_df, X_url_test, y_test = splits["test"]
 
+    # Bound per-email text length for TF-IDF to prevent outlier emails from spiking RAM
+    max_tfidf_chars = 4000
+    train_texts = train_df["text_combined"].str.slice(0, max_tfidf_chars).tolist()
+    val_texts = val_df["text_combined"].str.slice(0, max_tfidf_chars).tolist()
+    test_texts = test_df["text_combined"].str.slice(0, max_tfidf_chars).tolist()
+    latency_df = test_df.iloc[:200][["text_combined"]].copy()
+
+    # Free full DataFrames before sparse matrix allocation
+    del splits, train_df, val_df, test_df
+    gc.collect()
+
     print("Fitting TF-IDF (word + char_wb) vectorizer...")
     tfidf = build_tfidf_vectorizer(cfg.get("tfidf", {}))
-    X_tfidf_train = tfidf.fit_transform(train_df["text_combined"])
-    X_tfidf_val = tfidf.transform(val_df["text_combined"])
-    X_tfidf_test = tfidf.transform(test_df["text_combined"])
+    X_tfidf_train = tfidf.fit_transform(train_texts)
+    del train_texts
+    gc.collect()
+    X_tfidf_val = tfidf.transform(val_texts)
+    del val_texts
+    X_tfidf_test = tfidf.transform(test_texts)
+    del test_texts
+    gc.collect()
 
     print("Fitting URL/Metadata StandardScaler...")
     scaler = StandardScaler()
@@ -338,7 +355,7 @@ def run_baselines(config_path: Path) -> pd.DataFrame:
                 feat = hstack([tf, csr_matrix(u)], format="csr")
             return float(_clf.predict_proba(feat)[0, 1])
 
-        latency_ms = benchmark_single_email_latency(_predict_one, test_df, n_samples=200)
+        latency_ms = benchmark_single_email_latency(_predict_one, latency_df, n_samples=200)
         joblib.dump(clf, models_dir / f"{cfg_item['slug']}.pkl")
 
         fpr, tpr, _ = roc_curve(y_test, test_prob)
