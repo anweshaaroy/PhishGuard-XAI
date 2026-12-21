@@ -1,0 +1,21 @@
+Model,Attack,N_Samples,ASR_pct,Mean_Clean_Prob,Mean_Adv_Prob,Mean_Confidence_Drop
+TF-IDF + LR,Spacing,200,0.0,0.9665,0.9759,-0.0094
+TF-IDF + URL + LR,Spacing,200,0.0,0.9673,0.9751,-0.0078
+TF-IDF + URL + XGBoost,Spacing,200,0.5,0.9262,0.91,0.0162
+DistilBERT,Spacing,200,0.0,1.0,1.0,-0.0
+DistilBERT + URL Fusion,Spacing,200,0.0,0.998,0.9983,-0.0003
+TF-IDF + LR,Leetspeak,200,0.5,0.9665,0.9599,0.0066
+TF-IDF + URL + LR,Leetspeak,200,0.0,0.9673,0.96,0.0073
+TF-IDF + URL + XGBoost,Leetspeak,200,0.5,0.9262,0.9067,0.0194
+DistilBERT,Leetspeak,200,0.0,1.0,0.9994,0.0006
+DistilBERT + URL Fusion,Leetspeak,200,0.0,0.998,0.9967,0.0013
+TF-IDF + LR,Homoglyph,200,0.5,0.9665,0.9597,0.0068
+TF-IDF + URL + LR,Homoglyph,200,0.0,0.9673,0.9598,0.0075
+TF-IDF + URL + XGBoost,Homoglyph,200,0.5,0.9262,0.9064,0.0198
+DistilBERT,Homoglyph,200,0.0,1.0,1.0,-0.0
+DistilBERT + URL Fusion,Homoglyph,200,0.0,0.998,0.9981,-0.0001
+TF-IDF + LR,Zero-Width,200,1.0,0.9665,0.9593,0.0072
+TF-IDF + URL + LR,Zero-Width,200,0.5,0.9673,0.9593,0.008
+TF-IDF + URL + XGBoost,Zero-Width,200,0.5,0.9262,0.9054,0.0208
+DistilBERT,Zero-Width,200,0.0,1.0,1.0,0.0
+DistilBERT + URL Fusion,Zero-Width,200,0.0,0.998,0.9978,0.0002
