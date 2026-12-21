@@ -1,0 +1,3 @@
+Method,N_Samples,Top_K,Mean_Orig_Prob,Mean_Deleted_Prob,Mean_Retained_Prob,Comprehensiveness,Sufficiency
+LIME (Top-5),50,5,0.9656,0.7999,0.9967,0.1658,-0.0311
+Random-5 Baseline,50,5,0.9656,0.9477,0.8376,0.0179,0.128
