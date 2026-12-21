@@ -246,7 +246,7 @@ class URLFeatureExtractor:
                         subject=s,
                         body=b,
                         sender=snd,
-                        text_combined=c if not (has_subj or has_body) else None,
+                        text_combined=c if not (s or b) else None,
                         _tld_set=self._tld_set,
                         _urgency_re=self._urgency_re,
                     ).values()
